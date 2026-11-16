@@ -1,4 +1,5 @@
 
+import logging
 import os
 from datetime import datetime
 import gymnasium as gym
@@ -13,6 +14,9 @@ from rover_envs.mdp.recorders.recorders_cfg import (  # noqa: E402
 )
 import pickle
 from typing import Any
+
+logger = logging.getLogger(__name__)
+
 
 def video_record(
         env: ManagerBasedRLEnv, log_dir: str, video: bool, video_length: int, video_interval: int
@@ -40,7 +44,7 @@ def video_record(
             "step_trigger": lambda step: step % video_interval == 0,
             "video_length": video_length,
         }
-        print("[INFO] Recording videos during training.")
+        logger.info("Recording videos during training.")
         print_dict(video_kwargs, nesting=4)
         return gym.wrappers.RecordVideo(env, **video_kwargs)
 
@@ -58,7 +62,7 @@ def log_setup(experiment_cfg, env_cfg, agent):
     log_root_path = os.path.join(
         "logs", "skrl", experiment_cfg["agent"]["experiment"]["directory"])
     log_root_path = os.path.abspath(log_root_path)
-    print(f"[INFO] Logging experiment in directory: {log_root_path}")
+    logger.info(f"Logging experiment in directory: {log_root_path}")
 
     # specify directory for logging runs
     log_dir = datetime.now().strftime("%b%d_%H-%M-%S")

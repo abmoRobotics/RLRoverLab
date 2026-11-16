@@ -18,7 +18,6 @@ def collision_with_table(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, thr
     contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
 
     # Reshape as follows (num_envs, num_bodies, 3)
-    print(contact_sensor.data.force_matrix_w.shape)
     force_matrix = contact_sensor.data.force_matrix_w.view(env.num_envs, -1, 3)
 
     # Calculating the force and returning true if it is above the threshold
