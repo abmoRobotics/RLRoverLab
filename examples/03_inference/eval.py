@@ -32,6 +32,18 @@ parser.add_argument("--dataset_type", type=str, default="RL", choices=["IL", "RL
 parser.add_argument("--wandb", action="store_true", default=False, help="Enable Weights & Biases logging during evaluation.")
 parser.add_argument("--terrain", type=str, default=None, help="Registered terrain name, e.g. 'mars' or 'debug'.")
 parser.add_argument("--list-terrains", action="store_true", default=False, help="List available terrain types and exit.")
+parser.add_argument(
+    "--encoder_vis",
+    "--encoder_viz",
+    action="store_true",
+    help="Show live CD policy CNN activations in Scene Debug Visualization (requires --viz kit).",
+)
+parser.add_argument("--encoder_vis_env", type=int, default=0, help="Initial rover index for the encoder viewer.")
+parser.add_argument(
+    "--encoder_vis_interval", type=int, default=10, help="Capture encoder activations every N policy forwards."
+)
+parser.add_argument("--lightstereo_checkpoint", type=str, default=None, help="Optional frozen LightStereo-S weight file.")
+parser.add_argument("--lightstereo_batch_size", type=int, default=None, help="LightStereo inference batch size (default 8).")
 
 # Handle --list-terrains before AppLauncher to avoid starting simulation
 if "--list-terrains" in sys.argv:
@@ -44,6 +56,10 @@ if "--list-terrains" in sys.argv:
 
 AppLauncher.add_app_launcher_args(parser)
 args_cli, hydra_args = parser.parse_known_args()
+if args_cli.encoder_vis_env < 0 or args_cli.encoder_vis_interval < 1:
+    parser.error("--encoder_vis_env must be non-negative and --encoder_vis_interval must be at least 1.")
+if args_cli.lightstereo_batch_size is not None and args_cli.lightstereo_batch_size < 1:
+    parser.error("--lightstereo_batch_size must be at least 1.")
 
 # always enable cameras to record video
 if args_cli.video:
@@ -79,11 +95,13 @@ from rover_envs.utils.config import parse_skrl_cfg  # noqa: E402
 from rover_envs.utils.logging_utils import configure_datarecorder, log_setup, video_record  # noqa: E402
 from rover_envs.utils.skrl_wandb import patch_skrl_summary_writer_for_wandb  # noqa: E402
 from rover_envs.utils.terrain_utils import handle_terrain_config  # noqa: E402
+from rover_envs.utils.lightstereo import configure_lightstereo_observation  # noqa: E402
 
 
 def main():
     args_cli_seed = args_cli.seed if args_cli.seed is not None else random.randint(0, 100000000)
     env_cfg = parse_env_cfg(args_cli.task, device="cuda:0" if not args_cli.cpu else "cpu", num_envs=args_cli.num_envs)
+    configure_lightstereo_observation(env_cfg, args_cli.lightstereo_checkpoint, args_cli.lightstereo_batch_size)
 
     # Handle terrain configuration.
     terrain_name = handle_terrain_config(args_cli.terrain)
@@ -123,21 +141,41 @@ def main():
     trainer_cfg = experiment_cfg["trainer"]
     trainer_cfg["timesteps"] = args_cli.steps
 
-    agent: Agent = create_agent(args_cli.agent, env, experiment_cfg)
+    encoder_visualizer = None
+    try:
+        agent: Agent = create_agent(args_cli.agent, env, experiment_cfg)
 
-    # Get the checkpoint path from the experiment configuration
-    print(f'args_cli.task: {args_cli.task}')
-    agent_policy_path = args_cli.checkpoint or gym.spec(args_cli.task).kwargs.pop("best_model_path")
+        # Load trained weights before attaching the viewer to the policy used for evaluation.
+        print(f'args_cli.task: {args_cli.task}')
+        agent_policy_path = args_cli.checkpoint or gym.spec(args_cli.task).kwargs.pop("best_model_path")
+        agent.load(agent_policy_path)
+        if args_cli.encoder_vis:
+            visualizer_types = env.unwrapped.sim.get_setting("/isaaclab/visualizer/types")
+            has_kit = isinstance(visualizer_types, str) and "kit" in visualizer_types.replace(",", " ").split()
+            if not has_kit or env.unwrapped.sim.get_setting("/app/window/hideUi"):
+                raise ValueError("--encoder_vis requires a visible Kit GUI. Run with --viz kit.")
+            from rover_envs.utils.encoder_visualization import EncoderVisualizer
 
-    agent.load(agent_policy_path)
-    trainer_cfg = experiment_cfg["trainer"]
-    print(trainer_cfg)
-
-    trainer = SequentialTrainer(cfg=trainer_cfg, agents=agent, env=env)
-    trainer.eval()
-
-    env.close()
-    simulation_app.close()
+            encoder_visualizer = EncoderVisualizer(
+                policy=agent.models["policy"],
+                num_envs=env.num_envs,
+                env_window=getattr(env.unwrapped, "_window", None),
+                env_index=args_cli.encoder_vis_env,
+                update_interval=args_cli.encoder_vis_interval,
+                input_label=(
+                    "LightStereo-S disparity (normalized)"
+                    if getattr(env_cfg.observations.policy, "stereo_disparity", None) is not None else None
+                ),
+            )
+            print("[INFO] Policy Encoder enabled in IsaacLab > Scene Debug Visualization.")
+        print(trainer_cfg)
+        trainer = SequentialTrainer(cfg=trainer_cfg, agents=agent, env=env)
+        trainer.eval()
+    finally:
+        if encoder_visualizer is not None:
+            encoder_visualizer.close()
+        env.close()
+        simulation_app.close()
 
 
 if __name__ == "__main__":

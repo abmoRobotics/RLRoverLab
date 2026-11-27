@@ -36,6 +36,7 @@ INSTALL_REQUIRES = [
     
 EXTRAS_REQUIRE = {
     "rsl_rl": ["rsl_rl@git+https://github.com/leggedrobotics/rsl_rl.git"],
+    "lightstereo": ["timm>=1.0.22,<1.1"],
     #"cosmos": ["cosmos-tokenizer@git+https://github.com/NVIDIA/Cosmos-Tokenizer.git"],
 }
 
@@ -48,6 +49,7 @@ setup(
     maintainer_email="abmoRobotics@gmail.com",
     license="BSD-3-Clause",
     include_package_data=True,
+    package_data={"rover_envs.third_party.lightstereo": ["README.md"]},
     python_requires=">=3.11,<3.13",
     install_requires=INSTALL_REQUIRES,
     extras_require=EXTRAS_REQUIRE,

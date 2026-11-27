@@ -15,7 +15,7 @@ from .rover_env import RoverEnv
 
 
 class _CDFrameObservationView:
-    """Expose CD observations as byte images for Isaac Lab's live observation viewer."""
+    """Expose CD and predicted disparity observations as byte images in the live viewer."""
 
     def __init__(self, manager):
         self._manager = manager
@@ -26,7 +26,7 @@ class _CDFrameObservationView:
     def get_active_iterable_terms(self, env_idx: int):
         terms = []
         for name, values in self._manager.get_active_iterable_terms(env_idx=env_idx):
-            if name != "policy-rgb_image":
+            if name not in ("policy-rgb_image", "policy-stereo_disparity"):
                 terms.append((name, values))
                 continue
 
@@ -38,6 +38,10 @@ class _CDFrameObservationView:
             channel_names = ("left", "right") if image.shape[-1] == 2 else (None,)
             for channel_index, channel_name in enumerate(channel_names):
                 channel = image[..., channel_index : channel_index + 1]
+                if name == "policy-stereo_disparity":
+                    # Contrast scaling is display-only; PPO receives disparity / 192 unchanged.
+                    minimum, maximum = channel.min(), channel.max()
+                    channel = (channel - minimum) / (maximum - minimum) if maximum > minimum else np.zeros_like(channel)
                 grayscale = np.rint(np.clip(channel, 0.0, 1.0) * 255).astype(np.uint8)
                 rgba = np.repeat(grayscale, 4, axis=-1)
                 rgba[..., 3] = 255

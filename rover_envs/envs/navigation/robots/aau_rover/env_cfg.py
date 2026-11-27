@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from isaaclab.utils import configclass
+from isaaclab.managers import SceneEntityCfg
 import rover_envs.mdp as mdp
 from rover_envs.assets.robots.aau_rover import AAU_ROVER_CFG
 from rover_envs.assets.robots.aau_rover_simple import AAU_ROVER_SIMPLE_CFG
@@ -15,8 +16,16 @@ from rover_envs.envs.navigation.rover_env_camera_cfg import (
     RoverCDEnvCfg,
     RoverCDStereoCameraEnvCfg,
     RoverCDStereoObservationsCfg,
+    RoverCDStereoLightStereoObservationsCfg,
+    _stereo_cd_camera,
 )
 from rover_envs.envs.navigation.rover_env_cfg import RoverEnvDictCfg
+from rover_envs.envs.navigation.mdp.observations import (
+    CameraFOVHeightmapRayCaster,
+    height_scan_rover_camera_fov,
+)
+
+
 @configclass
 class AAURoverEnvCfgSimple(RoverEnvCfg):
     """Configuration for the AAU rover environment (simple version)."""
@@ -245,3 +254,36 @@ class AAURoverCDStereoEnvCfg(AAURoverCDEnvCfg):
     )
     scene.height_scanner = None
     event_camera_sensor_names: tuple[str, ...] = ("tiled_camera_left", "tiled_camera_right")
+
+
+@configclass
+class AAURoverCDStereoLightStereoEnvCfg(AAURoverCDStereoEnvCfg):
+    """Stereo CD rover with frozen LightStereo-S disparity observations."""
+
+    observations: RoverCDStereoLightStereoObservationsCfg = RoverCDStereoLightStereoObservationsCfg()
+
+
+@configclass
+class AAURoverHeightmapFOVEnvCfg(AAURoverEnvDictCfg):
+    """Original dictionary heightmap task, restricted to either CD camera's view."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.height_scanner.class_type = CameraFOVHeightmapRayCaster
+        self.observations.policy.height_scan.func = height_scan_rover_camera_fov
+        cameras = (
+            _stereo_cd_camera("CDCameraLeft", -0.06),
+            _stereo_cd_camera("CDCameraRight", 0.06),
+        )
+        self.observations.policy.height_scan.params.update(
+            asset_cfg=SceneEntityCfg("robot", body_names=["Body"]),
+            cameras=tuple({
+                "position": tuple(camera.offset.pos),
+                "rotation": tuple(camera.offset.rot),
+                "convention": camera.offset.convention,
+                "width": camera.width,
+                "height": camera.height,
+                "focal_length_px": camera.width * camera.spawn.focal_length / camera.spawn.horizontal_aperture,
+                "clipping_range": tuple(camera.spawn.clipping_range),
+            } for camera in cameras),
+        )
