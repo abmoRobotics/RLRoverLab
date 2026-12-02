@@ -1,9 +1,27 @@
-"""Frozen stereo perception observation terms."""
+"""Stereo observations from frozen perception or rendered depth cameras."""
 
 from __future__ import annotations
 
 import torch
 from isaaclab.managers import ManagerTermBase, ObservationTermCfg, SceneEntityCfg
+
+
+def stereo_depth_image(
+    env,
+    left_sensor_cfg: SceneEntityCfg = SceneEntityCfg("tiled_camera_left"),
+    right_sensor_cfg: SceneEntityCfg = SceneEntityCfg("tiled_camera_right"),
+) -> torch.Tensor:
+    """Read rendered axial depth as normalized NHWC left/right image channels."""
+    from rover_envs.utils.depth import normalized_stereo_depth
+
+    left = env.scene.sensors[left_sensor_cfg.name]
+    right = env.scene.sensors[right_sensor_cfg.name]
+    max_depth = left.cfg.spawn.clipping_range[1]
+    if right.cfg.spawn.clipping_range[1] != max_depth:
+        raise ValueError("Stereo depth cameras must have the same far clipping limit.")
+    return normalized_stereo_depth(
+        left.data.output["distance_to_image_plane"], right.data.output["distance_to_image_plane"], max_depth,
+    )
 
 
 class LightStereoDisparity(ManagerTermBase):

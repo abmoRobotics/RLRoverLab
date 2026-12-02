@@ -1,7 +1,6 @@
-from __future__ import annotations
+"""WASD rover driving with selectable RGB/event cameras and optional LightStereo."""
 
-## Debugginh ##
-import time
+from __future__ import annotations
 
 import argparse
 import os
@@ -11,6 +10,11 @@ from typing import TYPE_CHECKING
 import carb
 import torch
 from isaaclab.app import AppLauncher
+from manual_camera_pipeline import (
+    ManualCameraPipeline,
+    add_camera_arguments,
+    resolve_camera_options,
+)
 
 parser = argparse.ArgumentParser(description="Manual Rover Drive with Camera")
 
@@ -19,10 +23,13 @@ parser.add_argument("--num_envs", type=int, default=1,
 parser.add_argument("--robot", type=str, default="aau_rover_simple",
                     choices=["aau_rover_simple", "aau_rover", "exomy"],
                     help="Robot to use")
+add_camera_arguments(parser)
 AppLauncher.add_app_launcher_args(parser)
 parser.set_defaults(visualizer="kit")
 
 args_cli = parser.parse_args()
+camera_options = resolve_camera_options(args_cli, parser)
+args_cli.enable_cameras = camera_options.enabled
 
 app_launcher = AppLauncher(args_cli)
 simulation_app = app_launcher.app
@@ -40,19 +47,13 @@ from rover_envs.assets.robots.aau_rover import AAU_ROVER_CFG
 from rover_envs.assets.robots.exomy import EXOMY_CFG
 
 # Import camera scene configurations
-from rover_envs.envs.navigation.rover_env_camera_cfg import RoverCameraSceneCfg, RoverZed2iWVGAEnvCfg, RoverZed2iWVGAEnvCfgTEMP
+from rover_envs.envs.navigation.rover_env_camera_cfg import RoverCDCameraEnvCfg, RoverCDStereoCameraEnvCfg
 
 from rover_envs.mdp.actions.actions_cfg import AckermannActionCfg
 from rover_envs.mdp.actions.ackermann_actions import AckermannActionNonVec
 
 if TYPE_CHECKING:
     from rover_envs.envs.navigation.utils.articulation.articulation import RoverArticulation
-
-### CAMERA SCENE CONFIGURATION ###
-if args_cli.enable_cameras:
-    # from RGBCameraInterface import RGBCameraInterface
-    from EventCameraInterfaceGPU import EventCameraInterfaceGPU
-
 
 def _get_app_window():
     try:
@@ -111,7 +112,6 @@ class RoverSceneCfg(InteractiveSceneCfg):
         usd_path=os.path.join(
             os.path.dirname(os.path.abspath(__file__)),
             "..",
-            "..",
             "rover_envs",
             "assets",
             "terrains",
@@ -128,7 +128,6 @@ class RoverSceneCfg(InteractiveSceneCfg):
             visible=True,
             usd_path=os.path.join(
                 os.path.dirname(os.path.abspath(__file__)),
-                "..",
                 "..",
                 "rover_envs",
                 "assets",
@@ -170,12 +169,9 @@ def setup_scene():
     sim.set_camera_view([3.5, 0.0, 2.5], [0.0, 0.0, 0.5])
 
     # Choose scene config based on camera flag
-    if args_cli.enable_cameras:
-        # Instantiate the camera scene config and override its settings
-        #scene_cfg = RoverCameraSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
-        # Or use the ZED2i camera configuration:
-        # Or use the smaller RoverCameraSceneCfg
-        scene_cfg = RoverZed2iWVGAEnvCfgTEMP(num_envs=args_cli.num_envs, env_spacing=2.0)
+    if camera_options.enabled:
+        camera_scene = RoverCDStereoCameraEnvCfg if camera_options.stereo else RoverCDCameraEnvCfg
+        scene_cfg = camera_scene(num_envs=args_cli.num_envs, env_spacing=2.0)
     else:
         scene_cfg = RoverSceneCfg(num_envs=args_cli.num_envs, env_spacing=2.0)
 
@@ -185,9 +181,10 @@ def setup_scene():
     sim.reset()
 
     # Print camera info if enabled
-    if args_cli.enable_cameras and "tiled_camera" in scene.sensors:
-        print(f"[INFO] Camera enabled: {scene['tiled_camera'].cfg.prim_path}")
-        print(f"[INFO] Camera resolution: {scene['tiled_camera'].cfg.width}x{scene['tiled_camera'].cfg.height}")
+    if camera_options.enabled:
+        for name in camera_options.sensor_names:
+            camera = scene.sensors[name]
+            print(f"[INFO] Camera {name}: {camera.cfg.prim_path} ({camera.cfg.width}x{camera.cfg.height})")
 
     return sim, scene
 
@@ -240,8 +237,8 @@ def run_simulation(sim: SimulationContext, scene: InteractiveScene):
                 key_state[event.input] = False
         return True
 
-    keyboard_sub = input_interface.subscribe_to_keyboard_events(keyboard, on_keyboard_event)
-
+    keyboard_sub = None
+    camera_pipeline = None
     actions = torch.zeros((args_cli.num_envs, 2), device="cpu")
 
     def reset_scene(robot, scene):
@@ -256,32 +253,26 @@ def run_simulation(sim: SimulationContext, scene: InteractiveScene):
         robot.write_joint_state_to_sim(joint_pos, joint_vel)
 
         scene.reset()
+        if camera_pipeline is not None:
+            camera_pipeline.reset()
         print(f"[INFO] Reset - Robot at: {root_state[0, :3].cpu().numpy()}")
 
-    reset_scene(robot, scene)
-    camera_interface = None
-    if args_cli.enable_cameras:
-        #camera_interface = RGBCameraInterface(
-        camera_interface = EventCameraInterfaceGPU(
-            scene=scene,
-            sim=sim,
-            enable_ui=True,  # Enable UI visualization
-            device="cuda",
-            view_mode="tiled",  # "single" or "tiled"
-            env_index=0  # View the first environment
-        )
-
-    camera_status = "enabled" if args_cli.enable_cameras else "disabled"
-    print(f"[INFO] Simulation started with {args_cli.robot} (camera {camera_status})")
-    print("\n=== WASD Keyboard Teleop ===")
-    print("W/S: Forward/Backward")
-    print("A/D: Turn Left/Right")
-    print("X: Stop | R: Reset")
-    print("============================\n")
-
     try:
+        keyboard_sub = input_interface.subscribe_to_keyboard_events(keyboard, on_keyboard_event)
+        reset_scene(robot, scene)
+        if camera_options.enabled:
+            camera_pipeline = ManualCameraPipeline(scene, sim, camera_options)
+        layout = "stereo" if camera_options.stereo else "mono"
+        camera_status = f"{camera_options.source} {layout}" if camera_options.enabled else "disabled"
+        print(f"[INFO] Simulation started with {args_cli.robot} (camera {camera_status}, "
+              f"LightStereo {'on' if camera_options.lightstereo else 'off'})")
+        print("\n=== WASD Keyboard Teleop ===")
+        print("W/S: Forward/Backward")
+        print("A/D: Turn Left/Right")
+        print("X: Stop | R: Reset")
+        print("============================\n")
+
         while simulation_app.is_running():
-            time_start_loop = time.time()
             if count % 50000 == 0 and count > 0:
                 reset_scene(robot, scene)
                 count = 0
@@ -315,23 +306,19 @@ def run_simulation(sim: SimulationContext, scene: InteractiveScene):
             scene.update(sim_dt)
             count += 1
 
-            ### EVENT CAMERA INTERFACE USAGE ###
-            if camera_interface is not None:
-                events = camera_interface.get_events()
-                if events is not None and count % 100 == 0:
-                    print(f"[EVENTS] tensor shape={tuple(events.shape)} count={int(events[..., 2].sum().item())}")
-
-            ### RGB CAMERA INTERFACE USAGE ###
-            # if camera_interface is not None:
-            #     camera_data = camera_interface.get_latest_frame()  # RGB in Omni UI
-            #     if camera_data is not None and count % 100 == 0:
-            #         print(f"[RGB] Frame at {camera_data.timestamp:.2f}s")
-
-            #print("Elapsed loop time:", time.time() - time_start_loop)
+            if camera_pipeline is not None:
+                frame = camera_pipeline.update(dt_us=int(round(sim_dt * 1e6)))
+                if frame is not None and count % 100 == 0:
+                    shapes = {name: tuple(image.shape) for name, image in frame.inputs.items()}
+                    print(f"[{camera_options.source.upper()}] frames={shapes}")
+                    if frame.disparity is not None:
+                        print(f"[LIGHTSTEREO] disparity shape={tuple(frame.disparity.shape)}")
     finally:
-        _unsubscribe_keyboard(input_interface, keyboard, keyboard_sub)
-        if camera_interface is not None:
-            camera_interface.close()
+        try:
+            _unsubscribe_keyboard(input_interface, keyboard, keyboard_sub)
+        finally:
+            if camera_pipeline is not None:
+                camera_pipeline.close()
 
 
 def main():

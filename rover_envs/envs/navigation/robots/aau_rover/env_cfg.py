@@ -17,6 +17,8 @@ from rover_envs.envs.navigation.rover_env_camera_cfg import (
     RoverCDStereoCameraEnvCfg,
     RoverCDStereoObservationsCfg,
     RoverCDStereoLightStereoObservationsCfg,
+    RoverDepthStereoCameraEnvCfg,
+    RoverDepthStereoObservationsCfg,
     _stereo_cd_camera,
 )
 from rover_envs.envs.navigation.rover_env_cfg import RoverEnvDictCfg
@@ -261,6 +263,24 @@ class AAURoverCDStereoLightStereoEnvCfg(AAURoverCDStereoEnvCfg):
     """Stereo CD rover with frozen LightStereo-S disparity observations."""
 
     observations: RoverCDStereoLightStereoObservationsCfg = RoverCDStereoLightStereoObservationsCfg()
+
+
+@configclass
+class AAURoverDepthStereoEnvCfg(AAURoverEnvCfg):
+    """AAU rover with rendered stereo depth and the StereoCD CNN/PPO layout."""
+
+    observations: RoverDepthStereoObservationsCfg = RoverDepthStereoObservationsCfg()
+    scene: RoverDepthStereoCameraEnvCfg = RoverDepthStereoCameraEnvCfg(
+        num_envs=8, env_spacing=4.0, replicate_physics=False
+    )
+    scene.height_scanner = None
+    # Isaac Lab 3.x refreshes RTX sensor data after resetting rover poses.
+    num_rerenders_on_reset: int = 1
+
+    def __post_init__(self):
+        super().__post_init__()
+        for camera in (self.scene.tiled_camera_left, self.scene.tiled_camera_right):
+            camera.update_period = self.sim.dt
 
 
 # @configclass

@@ -184,13 +184,27 @@ gym.register(
 )
 
 gym.register(
-    id="AAURoverHeightmapFOVEnv-v0",
+    id="AAURoverDepthStereoEnv-v0",
     entry_point="rover_envs.envs.navigation.entrypoints:RoverEnv",
     disable_env_checker=True,
     kwargs={
-        "env_cfg_entry_point": env_cfg.AAURoverHeightmapFOVEnvCfg,
+        "env_cfg_entry_point": env_cfg.AAURoverDepthStereoEnvCfg,
         "skrl_cfgs": {
-            "PPO": f"{os.path.dirname(__file__)}/../../learning/skrl/configs/rover_ppo_dict.yaml",
+            "PPO": f"{os.path.dirname(__file__)}/../../learning/skrl/configs/rover_depth_stereo_ppo.yaml",
         },
     },
 )
+
+# The optional FOV configuration may be disabled locally by commenting out its class.
+if hasattr(env_cfg, "AAURoverHeightmapFOVEnvCfg"):
+    gym.register(
+        id="AAURoverHeightmapFOVEnv-v0",
+        entry_point="rover_envs.envs.navigation.entrypoints:RoverEnv",
+        disable_env_checker=True,
+        kwargs={
+            "env_cfg_entry_point": env_cfg.AAURoverHeightmapFOVEnvCfg,
+            "skrl_cfgs": {
+                "PPO": f"{os.path.dirname(__file__)}/../../learning/skrl/configs/rover_ppo_dict.yaml",
+            },
+        },
+    )

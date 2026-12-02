@@ -156,16 +156,18 @@ def main():
                 raise ValueError("--encoder_vis requires a visible Kit GUI. Run with --viz kit.")
             from rover_envs.utils.encoder_visualization import EncoderVisualizer
 
+            input_label = None
+            if getattr(env_cfg.observations.policy, "stereo_depth", None) is not None:
+                input_label = "Depth input: left | right"
+            elif getattr(env_cfg.observations.policy, "stereo_disparity", None) is not None:
+                input_label = "LightStereo-S disparity (normalized)"
             encoder_visualizer = EncoderVisualizer(
                 policy=agent.models["policy"],
                 num_envs=env.num_envs,
                 env_window=getattr(env.unwrapped, "_window", None),
                 env_index=args_cli.encoder_vis_env,
                 update_interval=args_cli.encoder_vis_interval,
-                input_label=(
-                    "LightStereo-S disparity (normalized)"
-                    if getattr(env_cfg.observations.policy, "stereo_disparity", None) is not None else None
-                ),
+                input_label=input_label,
             )
             print("[INFO] Policy Encoder enabled in IsaacLab > Scene Debug Visualization.")
         print(trainer_cfg)

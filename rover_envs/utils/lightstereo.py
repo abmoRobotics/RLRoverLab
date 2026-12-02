@@ -71,7 +71,8 @@ class _ModelConfig(dict):
 class FrozenLightStereoS:
     """One pretrained stereo model, shared across a batch of rover observations.
 
-    Inputs are packed NHWC CD images in [0, 1], with left/right in the last dimension.
+    ``__call__`` takes packed NHWC CD images with left/right in the last dimension.
+    ``infer_rgb`` takes separate NHWC RGB images in [0, 1].
     Outputs are left-aligned NHWC float32 disparity maps in [0, 1] (pixel disparity / 192).
     """
 
@@ -114,6 +115,40 @@ class FrozenLightStereoS:
         left = (images[:, 0:1].repeat(1, 3, 1, 1) - self._mean) / self._std
         right = (images[:, 1:2].repeat(1, 3, 1, 1) - self._mean) / self._std
         return {"left": left, "right": right}, pad_top
+
+    def _prepare_rgb_pair(self, left: torch.Tensor, right: torch.Tensor):
+        height, width = left.shape[1:3]
+        pad_top, pad_right = (-height) % 32, (-width) % 32
+        pair = {}
+        for name, image in (("left", left), ("right", right)):
+            image = image.to(device=self.device, dtype=torch.float32).permute(0, 3, 1, 2)
+            image = F.pad(image, (0, pad_right, pad_top, 0), mode="replicate")
+            pair[name] = (image - self._mean) / self._std
+        return pair, pad_top
+
+    @torch.no_grad()
+    def infer_rgb(self, left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
+        """Predict disparity from matching (N, H, W, 3) RGB tensors in [0, 1]."""
+        if (left.ndim != 4 or left.shape[-1] != 3 or min(left.shape[:3]) < 1
+                or right.shape != left.shape):
+            raise ValueError(f"LightStereo-S expects matching (N, H, W, 3) RGB pairs, got {left.shape}, {right.shape}.")
+        for image in (left, right):
+            if not torch.isfinite(image).all() or image.min() < 0 or image.max() > 1:
+                raise ValueError("LightStereo-S RGB input must be finite and normalized to [0, 1].")
+        height, width = left.shape[1:3]
+        self.model.eval()
+        predictions = []
+        with torch.backends.cudnn.flags(allow_tf32=False):
+            for left_batch, right_batch in zip(left.split(self.batch_size), right.split(self.batch_size)):
+                pair, pad_top = self._prepare_rgb_pair(left_batch, right_batch)
+                disparity = self.model(pair)["disp_pred"][:, :, pad_top : pad_top + height, :width]
+                predictions.append(disparity)
+        disparity = torch.cat(predictions, dim=0)
+        if not torch.isfinite(disparity).all():
+            raise RuntimeError("LightStereo-S produced non-finite disparity predictions.")
+        return (disparity.clamp(0, MAX_DISPARITY) / MAX_DISPARITY).permute(0, 2, 3, 1).contiguous().to(
+            device=left.device, dtype=torch.float32
+        )
 
     @torch.no_grad()
     def __call__(self, images: torch.Tensor) -> torch.Tensor:
