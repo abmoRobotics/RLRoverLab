@@ -24,9 +24,9 @@ models:
       encoder_activation: "leaky_relu"
 
 agent:
-  rollouts: 64
+  rollouts: 60
   learning_epochs: 4
-  mini_batches: 8
+  mini_batches: 60
   discount_factor: 0.99
   gae_lambda: 0.95
   learning_rate: 1.e-4
@@ -40,9 +40,9 @@ agent:
   kl_threshold: 0.008
   experiment:
     directory: "rover_cd_stereo_lightstereo"
-    experiment_name: "cd_stereo_lightstereo_minibatch_8"
+    experiment_name: "cd_stereo_lightstereo_from_checkpoint"
     write_interval: 40
-    checkpoint_interval: 400
+    checkpoint_interval: 4000
     wandb: True
 
 trainer:

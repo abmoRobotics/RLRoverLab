@@ -3,6 +3,7 @@ import os
 import gymnasium as gym
 
 from . import env_cfg
+from rover_envs.envs.navigation.learning.skrl import impala_models as _impala_models  # noqa: F401
 
 gym.register(
     id="AAURoverEnv-v0",
@@ -159,6 +160,18 @@ gym.register(
 )
 
 gym.register(
+    id="AAURoverCDStereoImpalaEnv-v0",
+    entry_point="rover_envs.envs.navigation.entrypoints.cd_frame_env:CDFrameEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": env_cfg.AAURoverCDStereoEnvCfg,
+        "skrl_cfgs": {
+            "PPO": f"{os.path.dirname(__file__)}/../../learning/skrl/configs/rover_cd_stereo_impala_ppo.yaml",
+        },
+    },
+)
+
+gym.register(
     id="AAURoverCDStereoLightStereoEnv-v0",
     entry_point="rover_envs.envs.navigation.entrypoints.cd_frame_env:CDFrameEnv",
     disable_env_checker=True,
@@ -166,6 +179,18 @@ gym.register(
         "env_cfg_entry_point": env_cfg.AAURoverCDStereoLightStereoEnvCfg,
         "skrl_cfgs": {
             "PPO": f"{os.path.dirname(__file__)}/../../learning/skrl/configs/rover_cd_stereo_lightstereo_ppo.yaml",
+        },
+    },
+)
+
+gym.register(
+    id="AAURoverHeightmapFOVEnv-v0",
+    entry_point="rover_envs.envs.navigation.entrypoints:RoverEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": env_cfg.AAURoverHeightmapFOVEnvCfg,
+        "skrl_cfgs": {
+            "PPO": f"{os.path.dirname(__file__)}/../../learning/skrl/configs/rover_ppo_dict.yaml",
         },
     },
 )

@@ -26,18 +26,6 @@ parser.add_argument("--checkpoint", type=str, default=None, help="Path to model 
 parser.add_argument("--wandb", action="store_true", default=True, help="Enable Weights & Biases logging during training.")
 parser.add_argument("--terrain", type=str, default=None, help="Registered terrain name, e.g. 'mars' or 'debug'.")
 parser.add_argument("--list-terrains", action="store_true", default=False, help="List available terrain types and exit.")
-parser.add_argument(
-    "--encoder_vis",
-    "--encoder_viz",
-    action="store_true",
-    help="Show live CD policy CNN activations in Scene Debug Visualization (requires --viz kit).",
-)
-parser.add_argument("--encoder_vis_env", type=int, default=0, help="Initial rover index for the encoder viewer.")
-parser.add_argument(
-    "--encoder_vis_interval", type=int, default=10, help="Capture encoder activations every N rollout forwards."
-)
-parser.add_argument("--lightstereo_checkpoint", type=str, default=None, help="Optional frozen LightStereo-S weight file.")
-parser.add_argument("--lightstereo_batch_size", type=int, default=None, help="LightStereo inference batch size (default 8).")
 
 # Handle --list-terrains before AppLauncher to avoid starting simulation
 if "--list-terrains" in sys.argv:
@@ -50,10 +38,10 @@ if "--list-terrains" in sys.argv:
 
 AppLauncher.add_app_launcher_args(parser)
 args_cli, hydra_args = parser.parse_known_args()
-if args_cli.encoder_vis_env < 0 or args_cli.encoder_vis_interval < 1:
-    parser.error("--encoder_vis_env must be non-negative and --encoder_vis_interval must be at least 1.")
-if args_cli.lightstereo_batch_size is not None and args_cli.lightstereo_batch_size < 1:
-    parser.error("--lightstereo_batch_size must be at least 1.")
+if args_cli.checkpoint is not None:
+    args_cli.checkpoint = os.path.abspath(os.path.expanduser(args_cli.checkpoint))
+    if not os.path.isfile(args_cli.checkpoint):
+        parser.error(f"Checkpoint not found: {args_cli.checkpoint}")
 
 # always enable cameras to record video
 if args_cli.video:
@@ -83,13 +71,11 @@ from rover_envs.utils.config import parse_skrl_cfg  # noqa: E402
 from rover_envs.utils.logging_utils import log_setup, video_record  # noqa: E402
 from rover_envs.utils.skrl_wandb import patch_skrl_summary_writer_for_wandb  # noqa: E402
 from rover_envs.utils.terrain_utils import handle_terrain_config  # noqa: E402
-from rover_envs.utils.lightstereo import configure_lightstereo_observation  # noqa: E402
 
 
 def train():
     args_cli_seed = args_cli.seed if args_cli.seed is not None else random.randint(0, 100000000)
     env_cfg = parse_env_cfg(args_cli.task, device="cuda:0" if not args_cli.cpu else "cpu", num_envs=args_cli.num_envs)
-    configure_lightstereo_observation(env_cfg, args_cli.lightstereo_checkpoint, args_cli.lightstereo_batch_size)
     
     # Handle terrain configuration.
     terrain_name = handle_terrain_config(args_cli.terrain)
@@ -105,47 +91,33 @@ def train():
 
     log_dir = log_setup(experiment_cfg, env_cfg, args_cli.agent)
 
-    # Create the environment
-    render_mode = "rgb_array" if args_cli.video else None
-    env = gym.make(args_cli.task, cfg=env_cfg, viewport=args_cli.video, render_mode=render_mode)
-    # Check if video recording is enabled
-    env = video_record(env, log_dir, args_cli.video, args_cli.video_length, args_cli.video_interval)
-    # Wrap the environment
-    env = SkrlVecEnvWrapper(env, ml_framework="torch")
-    set_seed(args_cli_seed if args_cli_seed is not None else experiment_cfg["seed"])
-
-    # Get the observation and action spaces
-    trainer_cfg = experiment_cfg["trainer"]
-
-    encoder_visualizer = None
+    env = None
     try:
-        agent: Agent = create_agent(args_cli.agent, env, experiment_cfg)
-        if args_cli.encoder_vis:
-            visualizer_types = env.unwrapped.sim.get_setting("/isaaclab/visualizer/types")
-            has_kit = isinstance(visualizer_types, str) and "kit" in visualizer_types.replace(",", " ").split()
-            if not has_kit or env.unwrapped.sim.get_setting("/app/window/hideUi"):
-                raise ValueError("--encoder_vis requires a visible Kit GUI. Run with --viz kit.")
-            from rover_envs.utils.encoder_visualization import EncoderVisualizer
+        # Create the environment
+        render_mode = "rgb_array" if args_cli.video else None
+        env = gym.make(args_cli.task, cfg=env_cfg, viewport=args_cli.video, render_mode=render_mode)
+        env = video_record(env, log_dir, args_cli.video, args_cli.video_length, args_cli.video_interval)
+        env = SkrlVecEnvWrapper(env, ml_framework="torch")
+        set_seed(args_cli_seed if args_cli_seed is not None else experiment_cfg["seed"])
 
-            encoder_visualizer = EncoderVisualizer(
-                policy=agent.models["policy"],
-                num_envs=env.num_envs,
-                env_window=getattr(env.unwrapped, "_window", None),
-                env_index=args_cli.encoder_vis_env,
-                update_interval=args_cli.encoder_vis_interval,
-                input_label=(
-                    "LightStereo-S disparity (normalized)"
-                    if getattr(env_cfg.observations.policy, "stereo_disparity", None) is not None else None
-                ),
-            )
-            print("[INFO] Policy Encoder enabled in IsaacLab > Scene Debug Visualization.")
+        trainer_cfg = experiment_cfg["trainer"].copy()
+        trainer_cfg["headless"] = bool(env.unwrapped.sim.get_setting("/app/window/hideUi"))
+
+        agent: Agent = create_agent(args_cli.agent, env, experiment_cfg)
         trainer = SequentialTrainer(cfg=trainer_cfg, agents=agent, env=env)
+        if args_cli.checkpoint is not None:
+            print(f"[INFO] Loading agent checkpoint: {args_cli.checkpoint}", flush=True)
+            agent.load(args_cli.checkpoint)
         trainer.train()
+    except Exception as error:
+        print(f"[ERROR] Training failed: {error}", file=sys.stderr, flush=True)
+        raise
     finally:
-        if encoder_visualizer is not None:
-            encoder_visualizer.close()
-        env.close()
-        simulation_app.close()
+        try:
+            if env is not None:
+                env.close()
+        finally:
+            simulation_app.close()
 
 
 if __name__ == "__main__":
