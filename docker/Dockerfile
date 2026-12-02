@@ -46,6 +46,9 @@ RUN mkdir -p /tmp/rover_deps/rover_envs && touch /tmp/rover_deps/rover_envs/__in
     SKIP_ISAAC_SIM_INSTALL=true ${ISAAC_SIM_PATH}/python.sh -m pip install --user --no-cache-dir . && \
     rm -rf /tmp/rover_deps
 
+# Install frozen LightStereo inference without changing the base dependency layer.
+RUN ${ISAAC_SIM_PATH}/python.sh -m pip install --user --no-cache-dir 'timm>=1.0.22,<1.1'
+
 # RUN rm -rf ${ISAAC_SIM_PATH}/exts/omni.isaac.core_archive/pip_prebundle/osqp* && \\
 #     ${ISAAC_SIM_PATH}/python.sh -m pip uninstall -y osqp && \
 #     ${ISAAC_SIM_PATH}/python.sh -m pip install --no-cache-dir --no-binary :all: osqp
