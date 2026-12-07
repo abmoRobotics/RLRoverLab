@@ -1,9 +1,21 @@
-"""Stereo observations from frozen perception or rendered depth cameras."""
+"""Camera observations from rendered depth or frozen stereo perception."""
 
 from __future__ import annotations
 
 import torch
 from isaaclab.managers import ManagerTermBase, ObservationTermCfg, SceneEntityCfg
+
+
+def depth_proximity_image(
+    env,
+    sensor_cfg: SceneEntityCfg = SceneEntityCfg("tiled_camera"),
+    max_distance: float = 10.0,
+) -> torch.Tensor:
+    """Read one rendered depth camera as a fixed-range proximity image."""
+    from rover_envs.utils.depth import normalized_depth_proximity
+
+    depth = env.scene.sensors[sensor_cfg.name].data.output["distance_to_image_plane"]
+    return normalized_depth_proximity(depth, max_distance)
 
 
 def stereo_depth_image(

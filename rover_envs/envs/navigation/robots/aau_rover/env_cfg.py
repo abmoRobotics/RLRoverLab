@@ -17,6 +17,8 @@ from rover_envs.envs.navigation.rover_env_camera_cfg import (
     RoverCDStereoCameraEnvCfg,
     RoverCDStereoObservationsCfg,
     RoverCDStereoLightStereoObservationsCfg,
+    RoverDepthCameraEnvCfg,
+    RoverDepthObservationsCfg,
     RoverDepthStereoCameraEnvCfg,
     RoverDepthStereoObservationsCfg,
     _stereo_cd_camera,
@@ -281,6 +283,22 @@ class AAURoverDepthStereoEnvCfg(AAURoverEnvCfg):
         super().__post_init__()
         for camera in (self.scene.tiled_camera_left, self.scene.tiled_camera_right):
             camera.update_period = self.sim.dt
+
+
+@configclass
+class AAURoverDepthEnvCfg(AAURoverEnvCfg):
+    """AAU rover with one left-mounted depth camera and 0–10 m proximity input."""
+
+    observations: RoverDepthObservationsCfg = RoverDepthObservationsCfg()
+    scene: RoverDepthCameraEnvCfg = RoverDepthCameraEnvCfg(
+        num_envs=8, env_spacing=4.0, replicate_physics=False
+    )
+    scene.height_scanner = None
+    num_rerenders_on_reset: int = 1
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.tiled_camera.update_period = self.sim.dt
 
 
 # @configclass

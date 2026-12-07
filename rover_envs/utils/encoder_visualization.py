@@ -238,7 +238,7 @@ class EncoderVisualizer(EncoderActivationCapture):
                 )
             self._status_label = ui.Label("Waiting for a policy rollout...", height=50, word_wrap=True)
             input_label = self._input_label or ("CD input: left | right" if self.input_shape[-1] == 2 else "CD input")
-            ui.Label(input_label, height=20)
+            ui.Label(input_label, height=40 if self._input_label else 20, word_wrap=True)
             self._image_widget(ui, self._input_provider, 180)
             self._feature_label = ui.Label("Convolution feature maps", height=40, word_wrap=True)
             self._image_widget(ui, self._feature_provider, 320)

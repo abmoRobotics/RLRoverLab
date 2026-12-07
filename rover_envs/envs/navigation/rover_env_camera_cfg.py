@@ -12,7 +12,7 @@ import torch
 from isaaclab.utils.math import matrix_from_quat
 from ...mdp.observations import extended_image_features as extended_image_features
 from rover_envs.envs.navigation.entrypoints.cd_frame_env import cd_image, stereo_cd_image
-from rover_envs.mdp.stereo_observations import LightStereoDisparity, stereo_depth_image
+from rover_envs.mdp.stereo_observations import LightStereoDisparity, depth_proximity_image, stereo_depth_image
 
 # ZED2i Camera Aperture Specifications:
 # Resolution   Size         Pixel Size  H_Aperture  V_Aperture
@@ -381,6 +381,18 @@ class RoverCDStereoCameraEnvCfg(RoverSceneCfg):
 
 
 @configclass
+class RoverDepthCameraEnvCfg(RoverSceneCfg):
+    """One depth camera at the left stereo mount, without a right camera."""
+
+    tiled_camera: TiledCameraCfg = _stereo_cd_camera("DepthCamera", -0.06)
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.tiled_camera.data_types = ["distance_to_image_plane"]
+        self.tiled_camera.depth_clipping_behavior = "max"
+
+
+@configclass
 class RoverDepthStereoCameraEnvCfg(RoverCDStereoCameraEnvCfg):
     """The StereoCD camera pair, rendering axial depth instead of RGB."""
 
@@ -401,6 +413,20 @@ class RoverCDStereoObservationsCfg(RoverCDObservationsCfg):
                 "left_sensor_cfg": SceneEntityCfg("tiled_camera_left"),
                 "right_sensor_cfg": SceneEntityCfg("tiled_camera_right"),
             },
+        )
+
+    policy: PolicyCfg = PolicyCfg()
+
+
+@configclass
+class RoverDepthObservationsCfg(RoverCDObservationsCfg):
+    @configclass
+    class PolicyCfg(RoverCDObservationsCfg.PolicyCfg):
+        rgb_image = None
+        # Sorted Dict spaces must also keep the five scalar values before the image.
+        proximity_image = ObsTerm(
+            func=depth_proximity_image,
+            params={"sensor_cfg": SceneEntityCfg("tiled_camera"), "max_distance": 10.0},
         )
 
     policy: PolicyCfg = PolicyCfg()

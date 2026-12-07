@@ -157,7 +157,11 @@ def main():
             from rover_envs.utils.encoder_visualization import EncoderVisualizer
 
             input_label = None
-            if getattr(env_cfg.observations.policy, "stereo_depth", None) is not None:
+            proximity_term = getattr(env_cfg.observations.policy, "proximity_image", None)
+            if proximity_term is not None:
+                max_distance = proximity_term.params.get("max_distance", 10.0)
+                input_label = f"Depth proximity: 0–{max_distance:g} m; near=white, far/no hit=black"
+            elif getattr(env_cfg.observations.policy, "stereo_depth", None) is not None:
                 input_label = "Depth input: left | right"
             elif getattr(env_cfg.observations.policy, "stereo_disparity", None) is not None:
                 input_label = "LightStereo-S disparity (normalized)"
