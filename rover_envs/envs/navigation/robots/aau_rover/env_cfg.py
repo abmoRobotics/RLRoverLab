@@ -19,6 +19,7 @@ from rover_envs.envs.navigation.rover_env_camera_cfg import (
     RoverCDStereoLightStereoObservationsCfg,
     RoverDepthCameraEnvCfg,
     RoverDepthObservationsCfg,
+    RoverDepthHeightmapSimOriObservationsCfg,
     RoverDepthStereoCameraEnvCfg,
     RoverDepthStereoObservationsCfg,
     _stereo_cd_camera,
@@ -299,6 +300,25 @@ class AAURoverDepthEnvCfg(AAURoverEnvCfg):
     def __post_init__(self):
         super().__post_init__()
         self.scene.tiled_camera.update_period = self.sim.dt
+
+
+@configclass
+class AAURoverDepthHeightmapSimOriEnvCfg(AAURoverEnvDictCfg):
+    """Mono depth -> height grid, privileged simulator orientation (SimOri)."""
+
+    observations: RoverDepthHeightmapSimOriObservationsCfg = RoverDepthHeightmapSimOriObservationsCfg()
+    scene: RoverDepthCameraEnvCfg = RoverDepthCameraEnvCfg(
+        num_envs=40, env_spacing=4.0, replicate_physics=False,
+    )
+    scene.height_scanner = None
+    num_rerenders_on_reset: int = 1
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.scene.tiled_camera.update_period = self.sim.dt
+        self.commands.target_pose.debug_vis = False
+        self.scene.terrain.debug_vis = False
+
 
 
 # @configclass

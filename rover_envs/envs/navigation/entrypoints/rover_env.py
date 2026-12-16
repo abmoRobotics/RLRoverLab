@@ -1,6 +1,8 @@
 import torch
+from isaaclab.app.settings_manager import get_settings_manager
 from isaaclab.envs.common import VecEnvObs
 from isaaclab.envs.manager_based_rl_env import ManagerBasedRLEnv
+from isaaclab.sensors import TiledCameraCfg
 
 from rover_envs.envs.navigation.rover_env_cfg import RoverEnvCfg
 from rover_envs.envs.navigation.utils.articulation import prepare_rover_contact_sensors
@@ -16,7 +18,7 @@ class RoverEnv(ManagerBasedRLEnv):
         This is a placeholder class for the rover environment. That is, this class is not yet implemented."""
 
     def __init__(self, cfg: RoverEnvCfg, **kwargs):
-
+        self._configure_depth_camera_viewport(cfg)
         super().__init__(cfg, **kwargs)
         self._ensure_ui_window_for_kit_gui()
         # Populate PhysX report pairs so they are explicit in stage/UI and available for contact filtering.
@@ -30,6 +32,31 @@ class RoverEnv(ManagerBasedRLEnv):
         # Get the terrain and change the origin
 
         self.global_step_counter = 0
+
+    @staticmethod
+    def _configure_depth_camera_viewport(cfg: RoverEnvCfg) -> None:
+        """Keep color rendering active when Kit displays a depth-only camera task."""
+        settings = get_settings_manager()
+        visualizer_types = settings.get("/isaaclab/visualizer/types")
+        if not isinstance(visualizer_types, str) or "kit" not in visualizer_types.replace(",", " ").split():
+            return
+        if settings.get("/app/window/hideUi"):
+            return
+
+        # Isaac Sim 6 can leave the entire viewport black when only depth AOVs
+        # are requested at initialization. RGB must be attached before camera
+        # initialization; attaching it after reset does not restore rendering.
+        # Observation terms continue to select depth, and headless runs keep
+        # their depth-only render products.
+        depth_types = {"depth", "distance_to_image_plane", "distance_to_camera"}
+        for sensor_cfg in vars(cfg.scene).values():
+            if (
+                isinstance(sensor_cfg, TiledCameraCfg)
+                and sensor_cfg.data_types
+                and set(sensor_cfg.data_types).issubset(depth_types)
+            ):
+                sensor_cfg.data_types = [*sensor_cfg.data_types, "rgb"]
+
 
     def _ensure_ui_window_for_kit_gui(self) -> None:
         """Create the IsaacLab control window when Kit GUI is active but has_gui is unset.

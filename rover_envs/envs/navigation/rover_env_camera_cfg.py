@@ -1,6 +1,6 @@
 from isaaclab.sensors.camera.tiled_camera_cfg import TiledCameraCfg
 import isaaclab.sim as sim_utils
-from rover_envs.envs.navigation.rover_env_cfg import RoverEnvCfg, RoverSceneCfg
+from rover_envs.envs.navigation.rover_env_cfg import ObservationCfg, RoverEnvCfg, RoverSceneCfg
 # import
 from isaaclab.utils import configclass
 from isaaclab.managers import ObservationTermCfg as ObsTerm
@@ -13,6 +13,7 @@ from isaaclab.utils.math import matrix_from_quat
 from ...mdp.observations import extended_image_features as extended_image_features
 from rover_envs.envs.navigation.entrypoints.cd_frame_env import cd_image, stereo_cd_image
 from rover_envs.mdp.stereo_observations import LightStereoDisparity, depth_proximity_image, stereo_depth_image
+from rover_envs.mdp.depth_heightmap import DepthHeightmapSimOrientation
 
 # ZED2i Camera Aperture Specifications:
 # Resolution   Size         Pixel Size  H_Aperture  V_Aperture
@@ -430,6 +431,31 @@ class RoverDepthObservationsCfg(RoverCDObservationsCfg):
         )
 
     policy: PolicyCfg = PolicyCfg()
+
+
+@configclass
+class RoverDepthHeightmapSimOriObservationsCfg(ObservationCfg):
+    """Original heightmap/scalar contract, reconstructed from mono depth and sim pose."""
+
+    @configclass
+    class PolicyCfg(ObservationCfg.PolicyCfg):
+        height_scan = ObsTerm(
+            func=DepthHeightmapSimOrientation,
+            params={
+                "sensor_cfg": SceneEntityCfg("tiled_camera"),
+                "asset_cfg": SceneEntityCfg("robot", body_names=["Body"]),
+                "min_depth": 0.1, "max_depth": 10.0,
+            },
+            scale=1.0,
+        )
+
+        def __post_init__(self):
+            super().__post_init__()
+            self.concatenate_terms = False
+            self.enable_corruption = False
+
+    policy: PolicyCfg = PolicyCfg()
+
 
 
 @configclass
