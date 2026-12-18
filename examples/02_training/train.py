@@ -30,6 +30,7 @@ parser.add_argument("--list-terrains", action="store_true", default=False, help=
 parser.add_argument("--rollouts", type=int, default=None, help="Override PPO rollout steps per environment.")
 parser.add_argument("--learning_epochs", type=int, default=None, help="Override PPO learning epochs per rollout update.")
 parser.add_argument("--mini_batches", type=int, default=None, help="Override PPO minibatches per learning epoch.")
+parser.add_argument("--depth_export", type=str, default=None, help="Stereo depth export; resumes default to the run's bundle.")
 
 # Handle --list-terrains before AppLauncher to avoid starting simulation
 if "--list-terrains" in sys.argv:
@@ -79,11 +80,17 @@ from rover_envs.utils.config import parse_skrl_cfg  # noqa: E402
 from rover_envs.utils.logging_utils import log_setup, video_record  # noqa: E402
 from rover_envs.utils.skrl_wandb import patch_skrl_summary_writer_for_wandb  # noqa: E402
 from rover_envs.utils.terrain_utils import handle_terrain_config  # noqa: E402
+from rover_envs.utils.stereo_depth import (  # noqa: E402
+    bind_depth_models, bundle_depth_export, configure_depth_observation,
+)
 
 
 def train():
     args_cli_seed = args_cli.seed if args_cli.seed is not None else random.randint(0, 100000000)
     env_cfg = parse_env_cfg(args_cli.task, device="cuda:0" if not args_cli.cpu else "cpu", num_envs=args_cli.num_envs)
+    depth_perception = configure_depth_observation(env_cfg, args_cli.depth_export, args_cli.checkpoint)
+    if depth_perception is not None:
+        env_cfg.seed = args_cli_seed
     
     # Handle terrain configuration.
     terrain_name = handle_terrain_config(args_cli.terrain)
@@ -93,6 +100,8 @@ def train():
     # key = agent name, value = path to config file
     experiment_cfg_file = gym.spec(args_cli.task).kwargs.get("skrl_cfgs")[args_cli.agent.upper()]
     experiment_cfg = parse_skrl_cfg(experiment_cfg_file)
+    if depth_perception is not None:
+        experiment_cfg["seed"] = args_cli_seed
     for option in ("rollouts", "learning_epochs", "mini_batches"):
         value = getattr(args_cli, option)
         if value is not None:
@@ -108,6 +117,12 @@ def train():
         patch_skrl_summary_writer_for_wandb()
 
     log_dir = log_setup(experiment_cfg, env_cfg, args_cli.agent)
+    if depth_perception is not None:
+        from isaaclab.utils.io import dump_yaml
+
+        directory = bundle_depth_export(depth_perception, os.path.join(log_dir, "perception"))
+        env_cfg.observations.policy.height_scan.params["export_directory"] = str(directory)
+        dump_yaml(os.path.join(log_dir, "params", "env.yaml"), env_cfg)
 
     env = None
     try:
@@ -122,6 +137,8 @@ def train():
         trainer_cfg["headless"] = bool(env.unwrapped.sim.get_setting("/app/window/hideUi"))
 
         agent: Agent = create_agent(args_cli.agent, env, experiment_cfg)
+        if depth_perception is not None:
+            bind_depth_models(agent.models, depth_perception)
         trainer = SequentialTrainer(cfg=trainer_cfg, agents=agent, env=env)
         if args_cli.checkpoint is not None:
             print(f"[INFO] Loading agent checkpoint: {args_cli.checkpoint}", flush=True)

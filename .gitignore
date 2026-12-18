@@ -8,6 +8,8 @@
 *_old.*
 
 ### Library experiments ###
+# Local StoneLab depth export, including snapshots and validation artifacts.
+/depth_stereo_export/
 *.pt
 *.npz
 *.npy

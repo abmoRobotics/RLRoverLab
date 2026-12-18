@@ -38,6 +38,48 @@ class ProjectedHeightmapObservationView:
         return terms
 
 
+class ViewportHeightmapPoints:
+    """Draw world-space dots in the viewport UI, outside sensor render products."""
+
+    def __init__(self, *, viewport_window=None, scene_module=None):
+        if viewport_window is None:
+            from omni.kit.viewport.utility import get_active_viewport_window
+            viewport_window = get_active_viewport_window()
+        if viewport_window is None:
+            raise RuntimeError("Projected Heightmap dots require an open Kit viewport.")
+        if scene_module is None:
+            from omni.ui import scene as scene_module
+
+        self._viewport_api = viewport_window.viewport_api
+        self._frame = viewport_window.get_frame("RLRoverLabProjectedHeightmap")
+        with self._frame:
+            self._scene_view = scene_module.SceneView(visible=False)
+            with self._scene_view.scene:
+                self._points = scene_module.Points(
+                    [[0., 0., 0.]], colors=[(1., .15, .15, 1.)], sizes=[4.],
+                )
+        # The viewport maintains the overlay's camera matrices as the user navigates.
+        self._viewport_api.add_scene_view(self._scene_view)
+
+    def set_visibility(self, visible):
+        self._scene_view.visible = bool(visible)
+
+    def visualize(self, *, translations):
+        positions = translations.detach().cpu().tolist()
+        self._points.positions = positions
+        self._points.colors = [(1., .15, .15, 1.)] * len(positions)
+        self._points.sizes = [4.] * len(positions)
+
+    def close(self):
+        if self._scene_view is not None:
+            self._scene_view.visible = False
+            self._viewport_api.remove_scene_view(self._scene_view)
+            self._scene_view.scene.clear()
+            self._frame.clear()
+            self._scene_view = self._points = self._frame = None
+            self._viewport_api = None
+
+
 class ProjectedHeightmapVisualizer:
     """The scanner-style checkbox visualizes cached, valid grid-cell centres."""
 
@@ -99,15 +141,21 @@ class ProjectedHeightmapVisualizer:
 
     def close(self):
         self.set_debug_vis(False)
+        close = getattr(self._markers, "close", None)
+        if close is not None:
+            close()
         self._markers = None
 
 
-def attach_projected_heightmap_toggle(env):
+def attach_projected_heightmap_toggle(env, *, viewport_only=False):
     """Append the standard checkbox to the existing Isaac Lab debug panel."""
     window = getattr(env, "_window", None)
     if window is None or "debug_vstack" not in window.ui_window_elements:
         return None
-    visualizer = ProjectedHeightmapVisualizer(lambda: getattr(env, "_depth_heightmap_projection", None))
+    visualizer = ProjectedHeightmapVisualizer(
+        lambda: getattr(env, "_depth_heightmap_projection", None),
+        marker_factory=ViewportHeightmapPoints if viewport_only else None,
+    )
     with window.ui_window_elements["debug_vstack"]:
         window._create_debug_vis_ui_element("Projected Heightmap", visualizer)
     return visualizer

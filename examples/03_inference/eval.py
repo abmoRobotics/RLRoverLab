@@ -44,6 +44,7 @@ parser.add_argument(
 )
 parser.add_argument("--lightstereo_checkpoint", type=str, default=None, help="Optional frozen LightStereo-S weight file.")
 parser.add_argument("--lightstereo_batch_size", type=int, default=None, help="LightStereo inference batch size (default 8).")
+parser.add_argument("--depth_export", type=str, default=None, help="Stereo depth export; defaults to the checkpoint's bundle.")
 
 # Handle --list-terrains before AppLauncher to avoid starting simulation
 if "--list-terrains" in sys.argv:
@@ -60,6 +61,10 @@ if args_cli.encoder_vis_env < 0 or args_cli.encoder_vis_interval < 1:
     parser.error("--encoder_vis_env must be non-negative and --encoder_vis_interval must be at least 1.")
 if args_cli.lightstereo_batch_size is not None and args_cli.lightstereo_batch_size < 1:
     parser.error("--lightstereo_batch_size must be at least 1.")
+if args_cli.checkpoint is not None:
+    args_cli.checkpoint = os.path.abspath(os.path.expanduser(args_cli.checkpoint))
+    if not os.path.isfile(args_cli.checkpoint):
+        parser.error(f"Checkpoint file not found: {args_cli.checkpoint}. Working directory: {os.getcwd()}.")
 
 # always enable cameras to record video
 if args_cli.video:
@@ -96,12 +101,21 @@ from rover_envs.utils.logging_utils import configure_datarecorder, log_setup, vi
 from rover_envs.utils.skrl_wandb import patch_skrl_summary_writer_for_wandb  # noqa: E402
 from rover_envs.utils.terrain_utils import handle_terrain_config  # noqa: E402
 from rover_envs.utils.lightstereo import configure_lightstereo_observation  # noqa: E402
+from rover_envs.utils.stereo_depth import (  # noqa: E402
+    bind_depth_models, bundle_depth_export, configure_depth_observation,
+)
 
 
 def main():
     args_cli_seed = args_cli.seed if args_cli.seed is not None else random.randint(0, 100000000)
     env_cfg = parse_env_cfg(args_cli.task, device="cuda:0" if not args_cli.cpu else "cpu", num_envs=args_cli.num_envs)
     configure_lightstereo_observation(env_cfg, args_cli.lightstereo_checkpoint, args_cli.lightstereo_batch_size)
+    agent_policy_path = args_cli.checkpoint or gym.spec(args_cli.task).kwargs.get("best_model_path")
+    if agent_policy_path is None:
+        raise ValueError(f"{args_cli.task} requires --checkpoint for evaluation.")
+    depth_perception = configure_depth_observation(env_cfg, args_cli.depth_export, agent_policy_path)
+    if depth_perception is not None:
+        env_cfg.seed = args_cli_seed
 
     # Handle terrain configuration.
     terrain_name = handle_terrain_config(args_cli.terrain)
@@ -115,6 +129,8 @@ def main():
     # key = agent name, value = path to config file
     experiment_cfg_file = gym.spec(args_cli.task).kwargs.get("skrl_cfgs")[args_cli.agent.upper()]
     experiment_cfg = parse_skrl_cfg(experiment_cfg_file)
+    if depth_perception is not None:
+        experiment_cfg["seed"] = args_cli_seed
     # Evaluation does not train, so keep SKRL memory small. This matters for HD images in dict observations.
     experiment_cfg["agent"]["rollouts"] = 1
     experiment_cfg.setdefault("agent", {}).setdefault("experiment", {})["wandb"] = bool(args_cli.wandb)
@@ -122,6 +138,12 @@ def main():
         patch_skrl_summary_writer_for_wandb()
 
     log_dir = log_setup(experiment_cfg, env_cfg, args_cli.agent)
+    if depth_perception is not None:
+        from isaaclab.utils.io import dump_yaml
+
+        directory = bundle_depth_export(depth_perception, os.path.join(log_dir, "perception"))
+        env_cfg.observations.policy.height_scan.params["export_directory"] = str(directory)
+        dump_yaml(os.path.join(log_dir, "params", "env.yaml"), env_cfg)
 
     # Create the environment
     render_mode = "rgb_array" if args_cli.video else None
@@ -144,10 +166,11 @@ def main():
     encoder_visualizer = None
     try:
         agent: Agent = create_agent(args_cli.agent, env, experiment_cfg)
+        if depth_perception is not None:
+            bind_depth_models(agent.models, depth_perception)
 
         # Load trained weights before attaching the viewer to the policy used for evaluation.
         print(f'args_cli.task: {args_cli.task}')
-        agent_policy_path = args_cli.checkpoint or gym.spec(args_cli.task).kwargs.pop("best_model_path")
         agent.load(agent_policy_path)
         if args_cli.encoder_vis:
             visualizer_types = env.unwrapped.sim.get_setting("/isaaclab/visualizer/types")

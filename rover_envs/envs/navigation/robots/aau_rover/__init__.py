@@ -219,6 +219,17 @@ gym.register(
     },
 )
 
+gym.register(
+    id="AAURoverStereoDepthHeightmapSimOriEnv-v0",
+    entry_point="rover_envs.envs.navigation.entrypoints.depth_heightmap_env:StereoDepthHeightmapSimOriEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": env_cfg.AAURoverStereoDepthHeightmapSimOriEnvCfg,
+        "skrl_cfgs": {
+            "PPO": f"{os.path.dirname(__file__)}/../../learning/skrl/configs/rover_stereo_depth_heightmap_simori_ppo.yaml",
+        },
+    },
+)
 
 # The optional FOV configuration may be disabled locally by commenting out its class.
 if hasattr(env_cfg, "AAURoverHeightmapFOVEnvCfg"):

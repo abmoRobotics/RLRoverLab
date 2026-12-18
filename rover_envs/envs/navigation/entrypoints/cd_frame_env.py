@@ -123,6 +123,47 @@ class CDFrameEnv(RoverEnv):
         super().close()
 
 
+class ResetPrimedCDFrameEnv(CDFrameEnv):
+    """Prime teleported rover histories without disturbing other environments or clocks."""
+
+    def __init__(self, *args, **kwargs):
+        self._pending_event_resets = set()
+        self.primed_environment_count = 0
+        self.reset_flash_pixels = 0
+        super().__init__(*args, **kwargs)
+        self._pending_event_resets.update(range(self.num_envs))
+
+    def _reset_idx(self, env_ids):
+        super()._reset_idx(env_ids)
+        self._pending_event_resets.update(env_ids.tolist())
+        for interface in self._event_camera_interfaces.values():
+            cached = interface.get_cached_events()
+            if cached is not None:
+                cached[env_ids] = 0  # Packed OFF/ON channels decode to neutral CD.
+
+    def _update_event_camera_from_physics_step(self):
+        ids = torch.tensor(sorted(self._pending_event_resets), dtype=torch.long, device=self.device)
+        for name in self.cfg.event_camera_sensor_names:
+            interface = _get_event_camera_interface(self, False, None, "tiled", 0, name)
+            processor = interface._event_camera
+            if len(ids) and processor._initialized:
+                rgb = self.scene.sensors[name].data.output["rgb"][..., :3].float() / 255.
+                luminance = processor._rgb_to_luminance_batch(rgb)
+                sensor = processor.dvs
+                sensor.log_I[ids] = torch.log(luminance[ids] + 1e-6)
+                sensor.last_event_time[ids] = sensor.current_time_us
+                sensor.refractory_until[ids] = sensor.current_time_us
+                cached = interface.get_cached_events()
+                if cached is not None:
+                    cached[ids] = 0
+            # Preserve the provider's physics-rate updates, clocks and other rover histories.
+            interface.update(dt_us=int(round(self.physics_dt * 1e6)))
+            if len(ids):
+                self.reset_flash_pixels += int(torch.count_nonzero(interface.get_cached_events()[ids]).item())
+        self.primed_environment_count += len(ids)
+        self._pending_event_resets.clear()
+
+
 def _nightrider_event_dir() -> Path:
     project_dir = Path(__file__).resolve().parents[4]
     event_source_dir = project_dir / "examples" / "NIGHTRIDER" / "EventCamera"

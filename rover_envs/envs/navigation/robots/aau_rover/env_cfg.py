@@ -20,6 +20,7 @@ from rover_envs.envs.navigation.rover_env_camera_cfg import (
     RoverDepthCameraEnvCfg,
     RoverDepthObservationsCfg,
     RoverDepthHeightmapSimOriObservationsCfg,
+    RoverStereoDepthHeightmapSimOriObservationsCfg,
     RoverDepthStereoCameraEnvCfg,
     RoverDepthStereoObservationsCfg,
     _stereo_cd_camera,
@@ -319,6 +320,25 @@ class AAURoverDepthHeightmapSimOriEnvCfg(AAURoverEnvDictCfg):
         self.commands.target_pose.debug_vis = False
         self.scene.terrain.debug_vis = False
 
+
+@configclass
+class AAURoverStereoDepthHeightmapSimOriEnvCfg(AAURoverEnvDictCfg):
+    """Stereo CD -> frozen left depth -> height grid, with simulator pose."""
+
+    observations: RoverStereoDepthHeightmapSimOriObservationsCfg = RoverStereoDepthHeightmapSimOriObservationsCfg()
+    scene: RoverCDStereoCameraEnvCfg = RoverCDStereoCameraEnvCfg(
+        num_envs=8, env_spacing=4.0, replicate_physics=False,
+    )
+    scene.height_scanner = None
+    event_camera_sensor_names: tuple[str, ...] = ("tiled_camera_left", "tiled_camera_right")
+    num_rerenders_on_reset: int = 1
+
+    def __post_init__(self):
+        super().__post_init__()
+        for name in self.event_camera_sensor_names:
+            getattr(self.scene, name).update_period = self.sim.dt
+        self.commands.target_pose.debug_vis = False
+        self.scene.terrain.debug_vis = False
 
 
 # @configclass

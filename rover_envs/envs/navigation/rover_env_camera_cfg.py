@@ -13,7 +13,7 @@ from isaaclab.utils.math import matrix_from_quat
 from ...mdp.observations import extended_image_features as extended_image_features
 from rover_envs.envs.navigation.entrypoints.cd_frame_env import cd_image, stereo_cd_image
 from rover_envs.mdp.stereo_observations import LightStereoDisparity, depth_proximity_image, stereo_depth_image
-from rover_envs.mdp.depth_heightmap import DepthHeightmapSimOrientation
+from rover_envs.mdp.depth_heightmap import DepthHeightmapSimOrientation, StereoDepthHeightmapSimOrientation
 
 # ZED2i Camera Aperture Specifications:
 # Resolution   Size         Pixel Size  H_Aperture  V_Aperture
@@ -456,6 +456,25 @@ class RoverDepthHeightmapSimOriObservationsCfg(ObservationCfg):
 
     policy: PolicyCfg = PolicyCfg()
 
+
+@configclass
+class RoverStereoDepthHeightmapSimOriObservationsCfg(RoverDepthHeightmapSimOriObservationsCfg):
+    """The same height-map/scalar contract with frozen stereo CD depth."""
+
+    @configclass
+    class PolicyCfg(RoverDepthHeightmapSimOriObservationsCfg.PolicyCfg):
+        height_scan = ObsTerm(
+            func=StereoDepthHeightmapSimOrientation,
+            params={
+                "sensor_cfg": SceneEntityCfg("tiled_camera_left"),
+                "right_sensor_cfg": SceneEntityCfg("tiled_camera_right"),
+                "asset_cfg": SceneEntityCfg("robot", body_names=["Body"]),
+                "export_directory": None,
+            },
+            scale=1.0,
+        )
+
+    policy: PolicyCfg = PolicyCfg()
 
 
 @configclass
