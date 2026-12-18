@@ -23,9 +23,13 @@ parser.add_argument("--task", type=str, default="AAURoverEnvSimple-v0", help="Na
 parser.add_argument("--seed", type=int, default=None, help="Seed used for the environment")
 parser.add_argument("--agent", type=str, default="PPO", help="Name of the agent.")
 parser.add_argument("--checkpoint", type=str, default=None, help="Path to model checkpoint to resume training.")
-parser.add_argument("--wandb", action="store_true", default=True, help="Enable Weights & Biases logging during training.")
+parser.add_argument("--wandb", action=argparse.BooleanOptionalAction, default=True,
+                    help="Enable Weights & Biases logging; --no-wandb keeps logging local.")
 parser.add_argument("--terrain", type=str, default=None, help="Registered terrain name, e.g. 'mars' or 'debug'.")
 parser.add_argument("--list-terrains", action="store_true", default=False, help="List available terrain types and exit.")
+parser.add_argument("--rollouts", type=int, default=None, help="Override PPO rollout steps per environment.")
+parser.add_argument("--learning_epochs", type=int, default=None, help="Override PPO learning epochs per rollout update.")
+parser.add_argument("--mini_batches", type=int, default=None, help="Override PPO minibatches per learning epoch.")
 
 # Handle --list-terrains before AppLauncher to avoid starting simulation
 if "--list-terrains" in sys.argv:
@@ -38,6 +42,10 @@ if "--list-terrains" in sys.argv:
 
 AppLauncher.add_app_launcher_args(parser)
 args_cli, hydra_args = parser.parse_known_args()
+for option in ("rollouts", "learning_epochs", "mini_batches"):
+    value = getattr(args_cli, option)
+    if value is not None and value < 1:
+        parser.error(f"--{option} must be at least 1.")
 if args_cli.checkpoint is not None:
     args_cli.checkpoint = os.path.abspath(os.path.expanduser(args_cli.checkpoint))
     if not os.path.isfile(args_cli.checkpoint):
@@ -85,6 +93,16 @@ def train():
     # key = agent name, value = path to config file
     experiment_cfg_file = gym.spec(args_cli.task).kwargs.get("skrl_cfgs")[args_cli.agent.upper()]
     experiment_cfg = parse_skrl_cfg(experiment_cfg_file)
+    for option in ("rollouts", "learning_epochs", "mini_batches"):
+        value = getattr(args_cli, option)
+        if value is not None:
+            if args_cli.agent.upper() != "PPO":
+                raise ValueError(f"--{option} is a PPO override and requires --agent PPO.")
+            experiment_cfg["agent"][option] = value
+    if args_cli.agent.upper() == "PPO":
+        rollout_samples = experiment_cfg["agent"]["rollouts"] * env_cfg.scene.num_envs
+        if experiment_cfg["agent"].get("mini_batches", 1) > rollout_samples:
+            raise ValueError("PPO mini_batches cannot exceed rollouts * num_envs.")
     experiment_cfg.setdefault("agent", {}).setdefault("experiment", {})["wandb"] = bool(args_cli.wandb)
     if args_cli.wandb:
         patch_skrl_summary_writer_for_wandb()

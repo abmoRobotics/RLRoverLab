@@ -36,16 +36,30 @@ class DepthHeightmapSimOrientation(ManagerTermBase):
         self, env, sensor_cfg: SceneEntityCfg, asset_cfg: SceneEntityCfg,
         min_depth: float = 0.1, max_depth: float = 10.0,
     ):
-        camera = env.scene.sensors[sensor_cfg.name].data
+        sensor = env.scene.sensors[sensor_cfg.name]
+        camera = sensor.data
         robot = env.scene[asset_cfg.name].data
         if len(asset_cfg.body_ids) != 1:
             raise ValueError("The projected heightmap requires exactly one rover Body link.")
         body_id = asset_cfg.body_ids[0]
         positions = self._tensor(robot.body_link_pos_w)[:, body_id]
-        rotations = matrix_from_quat(yaw_quat(self._tensor(robot.body_link_quat_w)[:, body_id]))
+        body_quaternions = self._tensor(robot.body_link_quat_w)[:, body_id]
+        body_rotations = matrix_from_quat(body_quaternions)
+        rotations = matrix_from_quat(yaw_quat(body_quaternions))
+        # RTX images follow the USD camera, but its cached world pose can stay
+        # at initialization under Fabric. This camera is rigidly mounted on Body:
+        # compose its pose from the current physics link pose and fixed mount.
+        offset = sensor.cfg.offset
+        if offset.convention != "opengl":
+            raise ValueError("The SimOri depth camera requires its configured OpenGL mount.")
+        mount_position = torch.tensor(offset.pos, device=positions.device, dtype=positions.dtype)
+        mount_rotation = matrix_from_quat(torch.tensor(offset.rot, device=positions.device, dtype=positions.dtype))
+        optical_axes = torch.diag(positions.new_tensor([1., -1., -1.]))
+        camera_positions = positions + body_rotations @ mount_position
+        camera_rotations = body_rotations @ mount_rotation @ optical_axes
         self.heights, self.valid = project_depth_heightmap(
             camera.output["distance_to_image_plane"], camera.intrinsic_matrices,
-            camera.pos_w, matrix_from_quat(camera.quat_w_ros), positions, rotations,
+            camera_positions, camera_rotations, positions, rotations,
             min_depth=min_depth, max_depth=max_depth,
         )
         self.body_positions, self.yaw_rotations = positions.clone(), rotations.clone()
